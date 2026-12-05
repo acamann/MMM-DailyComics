@@ -1,0 +1,21 @@
+{
+	"name": "mmm-dailycomics",
+	"version": "1.0.0",
+	"description": "MagicMirror² module that displays the latest daily comic strip from an RSS feed",
+	"keywords": [
+		"magicmirror",
+		"magicmirror2",
+		"module",
+		"comics",
+		"rss",
+		"daily comic"
+	],
+	"license": "MIT",
+	"main": "MMM-DailyComics.js",
+	"scripts": {
+		"test": "node --test"
+	},
+	"dependencies": {
+		"fast-xml-parser": "^5.12.1"
+	}
+}

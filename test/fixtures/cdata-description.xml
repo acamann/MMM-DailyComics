@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0">
+	<channel>
+		<title>CDATA Comics</title>
+		<item>
+			<title>CDATA strip</title>
+			<link>https://example.com/cdata</link>
+			<pubDate>Wed, 03 Jan 2024 00:00:00 GMT</pubDate>
+			<description><![CDATA[<p><img src="https://cdn.example.com/cdata.gif"></p>]]></description>
+		</item>
+	</channel>
+</rss>

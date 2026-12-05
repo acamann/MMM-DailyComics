@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0">
+	<channel>
+		<title>Bad Comics</title>
+		<item>
+			<title>Bad strip</title>
+			<pubDate>Sun, 07 Jan 2024 00:00:00 GMT</pubDate>
+			<description><![CDATA[<img src="javascript:alert(1)">]]></description>
+		</item>
+	</channel>
+</rss>

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0">
+	<channel>
+		<title>Text Only Comics</title>
+		<item>
+			<title>Older words</title>
+			<pubDate>Mon, 01 Jan 2024 00:00:00 GMT</pubDate>
+			<description>Older text.</description>
+		</item>
+		<item>
+			<title>Newer words</title>
+			<pubDate>Wed, 10 Jan 2024 00:00:00 GMT</pubDate>
+			<description>Newer text.</description>
+		</item>
+	</channel>
+</rss>

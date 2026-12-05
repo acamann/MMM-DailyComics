@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+	<title>Atom Comics</title>
+	<link href="https://example.com/atom" rel="alternate"/>
+	<entry>
+		<title>Atom strip</title>
+		<link href="https://example.com/atom/strip"/>
+		<updated>2024-02-03T00:00:00Z</updated>
+		<content type="html">&lt;p&gt;&lt;img src="https://cdn.example.com/atom.png" alt="strip"/&gt;&lt;/p&gt;</content>
+	</entry>
+</feed>

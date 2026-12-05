@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">
+	<channel>
+		<title>Media Comics</title>
+		<item>
+			<title>Media strip</title>
+			<pubDate>Sat, 06 Jan 2024 00:00:00 GMT</pubDate>
+			<media:content url="https://cdn.example.com/media.jpg" type="image/jpeg"/>
+			<description><![CDATA[<img src="https://cdn.example.com/description.jpg">]]></description>
+		</item>
+	</channel>
+</rss>
