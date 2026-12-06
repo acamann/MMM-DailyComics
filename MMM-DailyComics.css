@@ -73,8 +73,6 @@
   flex-direction: column;
   align-self: start;
   min-width: 0;
-  border: 2px solid var(--theme-border, #e0e0e0);
-  border-radius: 10px;
   overflow: hidden;
   background: var(--theme-bg, #ffffff);
 }
