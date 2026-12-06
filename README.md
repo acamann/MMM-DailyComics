@@ -48,11 +48,11 @@ COMIC_CALVIN_AND_HOBBES=https://comiccaster.xyz/rss/calvinandhobbes
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `feeds` | `[]` | **Any number** of `{ title?, url }` entries, each rendered as its own tile in config order. `title` overrides the feed's own title. |
+| `feeds` | `[]` | **Any number** of `{ title?, url, showTitle? }` entries, each rendered as its own tile in config order. `title` overrides the feed's own title; `showTitle: false` hides that tile's nameplate (e.g. when the strip already prints its own name). |
 | `columns` | `2` | Number of strip columns. Must be a positive integer; `0`, negative or non-numeric values fall back to `2`, fractions are floored to at least `1`. |
 | `updateInterval` | `12 * 60 * 60 * 1000` | Milliseconds between refreshes. |
 | `header` | `""` | Page header, rendered fixed above the scrolling strips (e.g. `"The Funny Papers"`). Empty hides it. |
-| `showTitle` | `true` | Show each strip's name above it. |
+| `showTitle` | `true` | Show each strip's name above it (per-feed `feeds[].showTitle` overrides this). |
 | `showDate` | `false` | Show the strip's publish date under its name. |
 | `animationSpeed` | `0` | MagicMirror's fade-in speed; `0` is instant. |
 

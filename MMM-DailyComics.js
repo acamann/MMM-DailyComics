@@ -33,6 +33,7 @@ Module.register('MMM-DailyComics', {
 		this._savedScrollTop = 0;
 		this._pendingScrollTop = 0;
 		this._restoreScheduled = false;
+		this._drag = null;
 
 		this.feeds = Array.isArray(this.config.feeds) ? this.config.feeds : [];
 		this.feedStates = this.feeds.map(() => this._newFeedState());
@@ -101,6 +102,14 @@ Module.register('MMM-DailyComics', {
 		const scroller = document.createElement('div');
 		scroller.className = 'comics-scroll';
 		scroller.addEventListener('scroll', () => this._updateArrows());
+		// Drag-to-scroll fallback (see _onPointerMove): the Pi touchscreen can
+		// arrive as a plain pointer, where a swipe is a mouse drag and the
+		// browser never scrolls the container natively.
+		scroller.addEventListener('pointerdown', event => this._onPointerDown(event));
+		scroller.addEventListener('pointermove', event => this._onPointerMove(event));
+		scroller.addEventListener('pointerup', event => this._endPointerDrag(event));
+		scroller.addEventListener('pointercancel', () => { this._drag = null; });
+		scroller.addEventListener('pointerleave', event => this._endPointerDrag(event));
 		// Real user input cancels a pending scroll restore so it can never
 		// fight someone who starts scrolling during a rebuild.
 		['touchstart', 'wheel', 'pointerdown'].forEach((eventName) => {
@@ -260,6 +269,67 @@ Module.register('MMM-DailyComics', {
 		}
 	},
 
+	// Drag-to-scroll fallback. Native touch scrolling is left alone: for a
+	// touch pointer we only take over if the container never moved (i.e. the
+	// device is being delivered as a mouse and no native pan happened).
+	_onPointerDown(event) {
+		if (event.button !== undefined && event.button !== 0) {
+			return;
+		}
+		const scroller = this._scrollElement();
+		if (!scroller) {
+			return;
+		}
+		this._drag = {
+			id: event.pointerId,
+			pointerType: event.pointerType,
+			startY: event.clientY,
+			startTop: scroller.scrollTop,
+			active: false,
+			moved: false
+		};
+	},
+
+	_onPointerMove(event) {
+		const drag = this._drag;
+		if (!drag || event.pointerId !== drag.id) {
+			return;
+		}
+		const scroller = this._scrollElement();
+		if (!scroller) {
+			return;
+		}
+		const dy = event.clientY - drag.startY;
+		if (!drag.active) {
+			if (Math.abs(dy) < 8) {
+				return;
+			}
+			// Native touch scrolling already moved us: let the browser have it.
+			if (drag.pointerType === 'touch' && scroller.scrollTop !== drag.startTop) {
+				this._drag = null;
+				return;
+			}
+			drag.active = true;
+		}
+		// Another move after we started: if touch native scrolling has now
+		// taken over (and it wasn't us), step aside.
+		if (!drag.moved && drag.pointerType === 'touch' && scroller.scrollTop !== drag.startTop) {
+			this._drag = null;
+			return;
+		}
+		drag.moved = true;
+		scroller.scrollTop = drag.startTop - dy;
+		if (event.cancelable) {
+			event.preventDefault();
+		}
+	},
+
+	_endPointerDrag(event) {
+		if (this._drag && event.pointerId === this._drag.id) {
+			this._drag = null;
+		}
+	},
+
 	// ---------------------------------------------------------------
 	// DOM building
 	// ---------------------------------------------------------------
@@ -270,10 +340,30 @@ Module.register('MMM-DailyComics', {
 		button.type = 'button';
 		button.className = `comics-arrow comics-arrow-${direction}`;
 		button.setAttribute('aria-label', direction === 'down' ? 'Scroll comics down' : 'Scroll comics up');
-		button.textContent = direction === 'down' ? '↓' : '↑';
 		button.hidden = true;
+		button.append(this._buildChevron(direction));
 		button.addEventListener('click', () => this._scrollByViewport(direction));
 		return button;
+	},
+
+	// A short, centred chevron (the text glyphs were tall and sat off-centre).
+	_buildChevron(direction) {
+		const svgNs = 'http://www.w3.org/2000/svg';
+		// eslint-disable-next-line no-undef
+		const svg = document.createElementNS(svgNs, 'svg');
+		svg.setAttribute('viewBox', '0 0 24 24');
+		svg.setAttribute('aria-hidden', 'true');
+		svg.setAttribute('focusable', 'false');
+		// eslint-disable-next-line no-undef
+		const path = document.createElementNS(svgNs, 'path');
+		path.setAttribute('d', direction === 'down' ? 'M6 9l6 6 6-6' : 'M6 15l6-6 6 6');
+		path.setAttribute('fill', 'none');
+		path.setAttribute('stroke', 'currentColor');
+		path.setAttribute('stroke-width', '2.5');
+		path.setAttribute('stroke-linecap', 'round');
+		path.setAttribute('stroke-linejoin', 'round');
+		svg.append(path);
+		return svg;
 	},
 
 	_buildTile(feed, index) {
@@ -314,7 +404,8 @@ Module.register('MMM-DailyComics', {
 		text.className = 'comic-title-text';
 
 		const name = this._feedName(feed, state);
-		if (this.config.showTitle && name) {
+		const showTitle = feed && typeof feed.showTitle === 'boolean' ? feed.showTitle : this.config.showTitle;
+		if (showTitle && name) {
 			// eslint-disable-next-line no-undef
 			const title = document.createElement('div');
 			title.className = 'comic-title';
@@ -393,6 +484,7 @@ Module.register('MMM-DailyComics', {
 		const img = document.createElement('img');
 		img.className = 'comic-image';
 		img.src = url;
+		img.draggable = false;
 		img.alt = state.comic.itemTitle || state.comic.title || 'Daily comic';
 		img.referrerPolicy = 'no-referrer';
 		img.addEventListener('load', () => {

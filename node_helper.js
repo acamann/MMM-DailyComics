@@ -12,7 +12,8 @@
 const NodeHelper = require('node_helper');
 const { parseFeed } = require('./parseFeed');
 
-const FETCH_TIMEOUT_MS = 15 * 1000;
+const FETCH_TIMEOUT_MS = 30 * 1000;
+const FETCH_RETRY_DELAY_MS = 5 * 1000;
 const DEFAULT_UPDATE_INTERVAL = 12 * 60 * 60 * 1000;
 const USER_AGENT = 'MMM-DailyComics/1.0 (+https://github.com/acamann/MMM-DailyComics)';
 
@@ -20,6 +21,7 @@ module.exports = NodeHelper.create({
 	start() {
 		console.log(`Starting node helper: ${this.name}`);
 		this.updateTimer = null;
+		this._updating = false;
 		this.config = null;
 		// Last successful comic per feed URL, kept across failed refreshes.
 		this.lastGood = new Map();
@@ -54,6 +56,14 @@ module.exports = NodeHelper.create({
 	},
 
 	async _update() {
+		// A client reload can send INIT again while a fetch round is still in
+		// flight. Skip the duplicate instead of piling on requests (which
+		// starved the network on the Pi and made every feed time out).
+		if (this._updating) {
+			return;
+		}
+		this._updating = true;
+
 		const feeds = this._feeds();
 
 		// Every feed is independent: one bad URL, HTTP error or malformed XML
@@ -61,7 +71,40 @@ module.exports = NodeHelper.create({
 		// next refresh is scheduled even if a send fails unexpectedly.
 		await Promise.allSettled(feeds.map((feed, index) => this._updateFeed(feed, index)));
 
+		this._updating = false;
 		this._scheduleNext();
+	},
+
+	async _fetchFeed(url) {
+		const request = async () => {
+			const response = await fetch(url, {
+				headers: {
+					'User-Agent': USER_AGENT,
+					Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml, */*'
+				},
+				redirect: 'follow',
+				signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
+			});
+
+			if (!response.ok) {
+				throw new Error(`HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}`);
+			}
+
+			return response.text();
+		};
+
+		// These feeds are large and the Pi is on Wi-Fi, so one transient
+		// timeout should not immediately mark every strip stale.
+		try {
+			return await request();
+		} catch (err) {
+			await new Promise(resolve => setTimeout(resolve, FETCH_RETRY_DELAY_MS));
+			try {
+				return await request();
+			} catch {
+				throw err;
+			}
+		}
 	},
 
 	async _updateFeed(feed, index) {
@@ -83,20 +126,7 @@ module.exports = NodeHelper.create({
 		}
 
 		try {
-			const response = await fetch(url, {
-				headers: {
-					'User-Agent': USER_AGENT,
-					Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml, */*'
-				},
-				redirect: 'follow',
-				signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
-			});
-
-			if (!response.ok) {
-				throw new Error(`HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}`);
-			}
-
-			const xml = await response.text();
+			const xml = await this._fetchFeed(url);
 			const parsed = parseFeed(xml, url);
 
 			const comic = {

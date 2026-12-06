@@ -47,6 +47,8 @@
   -webkit-overflow-scrolling: touch;
   touch-action: pan-y; /* native vertical swipe on the strip area */
   scrollbar-width: none; /* no visible scrollbar on the touch display */
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .comics-scroll::-webkit-scrollbar {
@@ -82,8 +84,7 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 16px;
-  padding: 8px 16px;
-  border-bottom: 2px solid var(--theme-border, #e0e0e0);
+  padding: 6px 16px 2px;
 }
 
 .comic-title-text {
@@ -92,7 +93,7 @@
 }
 
 .comic-title {
-  font-size: 32px;
+  font-size: 28px;
   font-weight: bold;
   line-height: 1.2;
   overflow: hidden;
@@ -101,7 +102,7 @@
 }
 
 .comic-date {
-  font-size: 22px;
+  font-size: 20px;
   color: var(--theme-text-muted, #5f6368);
 }
 
@@ -131,6 +132,9 @@
   width: 100%;
   height: auto;
   object-fit: contain;
+  -webkit-user-drag: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .comic-status,
@@ -171,9 +175,6 @@
   height: 52px;
   padding: 0;
   box-sizing: border-box;
-  font-family: inherit;
-  font-size: 32px;
-  line-height: 1;
   color: var(--theme-text-primary, #202124);
   background: var(--theme-bg, #ffffff);
   border: 2px solid var(--theme-border, #e0e0e0);
@@ -183,6 +184,12 @@
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
+}
+
+.comics-arrow svg {
+  display: block;
+  width: 26px;
+  height: 26px;
 }
 
 /* 44px minimum touch target is exceeded by the 52px box. */
