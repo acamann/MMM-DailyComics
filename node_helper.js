@@ -1,12 +1,12 @@
 /* MMM-DailyComics node helper
  *
- * Owns fetching and parsing of the comic RSS feed. The front end never
- * fetches the feed directly (cross-origin) and never receives raw feed
- * HTML. Socket notifications:
+ * Owns fetching and parsing of every configured comic RSS feed. The front
+ * end never fetches the feeds directly (cross-origin) and never receives raw
+ * feed HTML. Socket notifications:
  *   INIT {feeds, updateInterval}
- * and receives:
- *   COMIC_DATA  {updatedAt, comic: {title, itemTitle, imageUrl, link, date}}
- *   COMIC_ERROR {message, comic}  comic = last good comic, or null
+ * and receives, per feed (feedIndex = position in the feeds array):
+ *   COMIC_DATA  {feedIndex, updatedAt, comic: {title, itemTitle, imageUrl, link, date}}
+ *   COMIC_ERROR {feedIndex, message, comic}  comic = last good comic, or null
  */
 
 const NodeHelper = require('node_helper');
@@ -39,9 +39,9 @@ module.exports = NodeHelper.create({
 		}
 	},
 
-	_firstFeed() {
+	_feeds() {
 		const feeds = this.config && this.config.feeds;
-		return Array.isArray(feeds) && feeds.length ? feeds[0] : null;
+		return Array.isArray(feeds) ? feeds : [];
 	},
 
 	_scheduleNext() {
@@ -54,16 +54,31 @@ module.exports = NodeHelper.create({
 	},
 
 	async _update() {
-		const feed = this._firstFeed();
+		const feeds = this._feeds();
+
+		// Every feed is independent: one bad URL, HTTP error or malformed XML
+		// must not block or blank the others. allSettled also guarantees the
+		// next refresh is scheduled even if a send fails unexpectedly.
+		await Promise.allSettled(feeds.map((feed, index) => this._updateFeed(feed, index)));
+
+		this._scheduleNext();
+	},
+
+	async _updateFeed(feed, index) {
 		const url = feed && typeof feed.url === 'string' ? feed.url.trim() : '';
+		const label = (feed && typeof feed.title === 'string' && feed.title.trim()) || `feed ${index + 1}`;
 
 		// A missing feed URL is a configuration error, not a crash: report it
-		// and keep retrying in case config.js is edited (it is watched).
+		// for this tile only and keep retrying in case config.js is edited
+		// (it is watched).
 		if (!url || url.includes('${')) {
-			const message = 'No comic feed configured. Set feeds[0].url in config.js (COMIC_DAILY_STRIP in config/config.env).';
+			const message = `No comic feed URL configured for "${label}". Set feeds[${index}].url in config.js (a COMIC_* value in config/config.env).`;
 			console.error(`MMM-DailyComics: ${message}`);
-			this.sendSocketNotification('COMIC_ERROR', {message, comic: null});
-			this._scheduleNext();
+			this.sendSocketNotification('COMIC_ERROR', {
+				feedIndex: index,
+				message,
+				comic: this.lastGood.get(url) || null
+			});
 			return;
 		}
 
@@ -95,20 +110,20 @@ module.exports = NodeHelper.create({
 
 			this.lastGood.set(url, comic);
 			this.sendSocketNotification('COMIC_DATA', {
+				feedIndex: index,
 				updatedAt: new Date().toISOString(),
 				comic
 			});
 		} catch (err) {
-			const message = `MMM-DailyComics: could not load the comic feed — ${err && err.message ? err.message : err}`;
+			const message = `MMM-DailyComics: could not load "${label}" — ${err && err.message ? err.message : err}`;
 			console.error(message);
-			// Keep the last good strip on screen (marked stale) instead of
-			// blanking the tile on a transient failure.
+			// Keep this feed's last good strip on screen (marked stale) instead
+			// of blanking its tile on a transient failure.
 			this.sendSocketNotification('COMIC_ERROR', {
+				feedIndex: index,
 				message,
 				comic: this.lastGood.get(url) || null
 			});
 		}
-
-		this._scheduleNext();
 	}
 });

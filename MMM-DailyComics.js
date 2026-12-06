@@ -1,40 +1,66 @@
 /* MMM-DailyComics
- * MagicMirror² module — shows the latest daily comic strip from an RSS feed.
+ * MagicMirror² module — the "Funny Papers": a newspaper-style comics page
+ * showing the latest strip from any number of RSS feeds.
  *
- * v1 renders one feed as a single full-panel tile. The DOM is tile-shaped
- * so a future version can show up to four feeds in a 2×2 grid.
+ * Feeds are laid out in a scrollable CSS grid (config `columns`, default 2).
+ * Each feed has its own state, so a broken feed only affects its own tile.
  *
- * The front end never fetches the feed itself: node_helper.js fetches and
- * parses it, then sends plain records over the MagicMirror socket.
+ * The front end never fetches a feed itself: node_helper.js fetches and
+ * parses them, then sends plain records over the MagicMirror socket.
  */
 
 // eslint-disable-next-line no-undef
 Module.register('MMM-DailyComics', {
 	defaults: {
-		feeds: [], // [{title?, url}] — v1 uses only the first entry
+		feeds: [], // [{title?, url}] — any number of feeds
+		columns: 2, // strip columns; invalid values fall back to 2
 		updateInterval: 12 * 60 * 60 * 1000, // every 12 hours
-		header: '', // MagicMirror module header; '' hides it
-		showTitle: true, // title bar inside the tile
-		showDate: false, // strip publish date under the title
+		header: '', // page header rendered inside the bounded panel
+		showTitle: true, // per-strip name above each strip
+		showDate: false, // strip publish date under the name
 		animationSpeed: 0
 	},
 
-	start() {
-		this.comic = null;
-		this.error = null;
-		this.stale = false;
-		this.imageFailed = false;
+	// In fullscreen_below the core forces .module-content to 100% height, so a
+	// core-rendered header would push the panel past the screen and clip the
+	// scroll area. We render the header ourselves inside the bounded layout.
+	getHeader() {
+		return '';
+	},
 
-		const feeds = Array.isArray(this.config.feeds) ? this.config.feeds : [];
-		if (feeds.length > 1) {
-			// eslint-disable-next-line no-console
-			console.warn(`[MMM-DailyComics] v1 displays a single feed; ignoring ${feeds.length - 1} extra feed(s).`);
-		}
+	start() {
+		this.feedStates = [];
+		this._savedScrollTop = 0;
+		this._pendingScrollTop = 0;
+		this._restoreScheduled = false;
+
+		this.feeds = Array.isArray(this.config.feeds) ? this.config.feeds : [];
+		this.feedStates = this.feeds.map(() => this._newFeedState());
+
+		// Image loads change tile heights, which changes whether the arrows
+		// should be visible.
+		this._resizeHandler = () => this._updateArrows();
+		window.addEventListener('resize', this._resizeHandler);
 
 		this.sendSocketNotification('INIT', {
-			feeds,
+			feeds: this.feeds,
 			updateInterval: this.config.updateInterval
 		});
+	},
+
+	suspend() {
+		if (this._resizeHandler) {
+			window.removeEventListener('resize', this._resizeHandler);
+			this._resizeHandler = null;
+		}
+	},
+
+	resume() {
+		if (!this._resizeHandler) {
+			this._resizeHandler = () => this._updateArrows();
+			window.addEventListener('resize', this._resizeHandler);
+		}
+		this._updateArrows();
 	},
 
 	getStyles() {
@@ -42,65 +68,263 @@ Module.register('MMM-DailyComics', {
 	},
 
 	getDom() {
+		// Preserve the strip area's scroll position across rebuilds (refresh
+		// timer, a feed arriving after another). Skip while a restore is still
+		// pending so a second rebuild cannot read the not-yet-restored 0.
+		const existingScroll = this._scrollElement();
+		if (existingScroll && !this._restoreScheduled) {
+			this._savedScrollTop = existingScroll.scrollTop;
+		}
+		this._pendingScrollTop = this._savedScrollTop;
+
 		const wrapper = document.createElement('div');
 		wrapper.className = 'daily-comics';
 
+		if (this.config.header) {
+			const header = document.createElement('div');
+			header.className = 'comics-header';
+			header.textContent = this.config.header;
+			wrapper.append(header);
+		}
+
+		if (!this.feeds.length) {
+			const empty = document.createElement('div');
+			empty.className = 'comic-status';
+			empty.textContent = 'No comic feeds configured.';
+			wrapper.append(empty);
+			return wrapper;
+		}
+
+		const viewport = document.createElement('div');
+		viewport.className = 'comics-viewport';
+
+		const scroller = document.createElement('div');
+		scroller.className = 'comics-scroll';
+		scroller.addEventListener('scroll', () => this._updateArrows());
+		// Real user input cancels a pending scroll restore so it can never
+		// fight someone who starts scrolling during a rebuild.
+		['touchstart', 'wheel', 'pointerdown'].forEach((eventName) => {
+			scroller.addEventListener(eventName, () => {
+				this._pendingScrollTop = 0;
+			}, {passive: true});
+		});
+
 		const grid = document.createElement('div');
 		grid.className = 'comic-grid';
+		grid.style.setProperty('--comic-columns', String(this._columnCount()));
 
-		const tile = document.createElement('div');
-		tile.className = 'comic-tile';
-		if (this.stale) {
-			tile.classList.add('is-stale');
-		}
+		this.feeds.forEach((feed, index) => {
+			grid.append(this._buildTile(feed, index));
+		});
 
-		const titlebar = this._buildTitlebar();
-		if (titlebar) {
-			tile.append(titlebar);
-		}
-		tile.append(this._buildBody());
+		scroller.append(grid);
+		viewport.append(scroller);
+		viewport.append(this._buildArrowButton('up'));
+		viewport.append(this._buildArrowButton('down'));
+		wrapper.append(viewport);
 
-		grid.append(tile);
-		wrapper.append(grid);
+		this._scheduleScrollRestore();
 		return wrapper;
 	},
 
 	socketNotificationReceived(notification, payload) {
+		if (notification !== 'COMIC_DATA' && notification !== 'COMIC_ERROR') {
+			return;
+		}
+
+		const data = payload && typeof payload === 'object' ? payload : {};
+		const index = Number.isInteger(data.feedIndex) ? data.feedIndex : 0;
+		this._ensureFeedState(index);
+		const state = this.feedStates[index];
+
 		if (notification === 'COMIC_DATA') {
-			this.comic = payload.comic || null;
-			this.error = null;
-			this.stale = false;
-			this.imageFailed = false;
-			this.updateDom(this.config.animationSpeed);
-		} else if (notification === 'COMIC_ERROR') {
-			const message = typeof payload === 'string' ? payload : payload && payload.message;
-			// The helper may include the last good comic from its cache.
-			if (payload && typeof payload === 'object' && payload.comic) {
-				this.comic = payload.comic;
+			state.comic = data.comic || null;
+			state.error = null;
+			state.stale = false;
+			state.imageFailed = false;
+		} else {
+			const message = typeof payload === 'string' ? payload : data.message;
+			// The helper may include this feed's last good comic from its cache.
+			if (data.comic) {
+				state.comic = data.comic;
 			}
-			this.error = message || 'Could not load the comic feed.';
-			this.stale = !!this.comic;
-			this.imageFailed = false;
-			this.updateDom(this.config.animationSpeed);
+			state.error = message || 'Could not load the comic feed.';
+			state.stale = !!state.comic;
+			state.imageFailed = false;
+		}
+
+		this.updateDom(this.config.animationSpeed);
+	},
+
+	// ---------------------------------------------------------------
+	// Layout helpers
+	// ---------------------------------------------------------------
+
+	_newFeedState() {
+		return {comic: null, error: null, stale: false, imageFailed: false};
+	},
+
+	_ensureFeedState(index) {
+		while (this.feedStates.length <= index) {
+			this.feedStates.push(this._newFeedState());
 		}
 	},
 
-	_buildTitlebar() {
+	// columns must be a positive integer. Non-numeric / 0 / negative values
+	// fall back to 2; fractions are floored to at least 1.
+	_columnCount() {
+		const value = Number(this.config.columns);
+		if (!Number.isFinite(value) || value <= 0) {
+			return 2;
+		}
+		return Math.max(1, Math.floor(value));
+	},
+
+	_scrollElement() {
+		// eslint-disable-next-line no-undef
+		const root = document.getElementById(this.identifier);
+		return root ? root.querySelector('.comics-scroll') : null;
+	},
+
+	_arrowButton(direction) {
+		// eslint-disable-next-line no-undef
+		const root = document.getElementById(this.identifier);
+		return root ? root.querySelector(`.comics-arrow-${direction}`) : null;
+	},
+
+	_scheduleScrollRestore() {
+		if (this._restoreScheduled) {
+			return;
+		}
+		this._restoreScheduled = true;
+		const restore = () => {
+			this._restoreScheduled = false;
+			this._reapplyScroll();
+			this._updateArrows();
+		};
+		// The new DOM is attached after getDom() returns. With no animation
+		// that happens before the next frame; with a fade it happens after
+		// the hide half of the transition.
+		const speed = Number(this.config.animationSpeed) || 0;
+		if (speed > 0) {
+			setTimeout(restore, speed + 50);
+		} else {
+			// eslint-disable-next-line no-undef
+			requestAnimationFrame(restore);
+		}
+	},
+
+	// Re-apply the preserved scroll position as images finish loading (their
+	// heights only become final then, which can clamp an early restore).
+	_reapplyScroll() {
+		if (!this._pendingScrollTop) {
+			return;
+		}
+		const scroller = this._scrollElement();
+		if (!scroller) {
+			return;
+		}
+		if (scroller.scrollTop < this._pendingScrollTop) {
+			scroller.scrollTop = this._pendingScrollTop;
+		}
+		if (scroller.scrollTop >= this._pendingScrollTop) {
+			this._pendingScrollTop = 0;
+		}
+	},
+
+	_updateArrows() {
+		const scroller = this._scrollElement();
+		const up = this._arrowButton('up');
+		const down = this._arrowButton('down');
+		if (!scroller || !up || !down) {
+			return;
+		}
+
+		// Small epsilon so sub-pixel rounding does not flash an arrow.
+		const epsilon = 2;
+		const overflowing = scroller.scrollHeight > scroller.clientHeight + epsilon;
+		up.hidden = !(overflowing && scroller.scrollTop > epsilon);
+		down.hidden = !(overflowing && scroller.scrollTop + scroller.clientHeight < scroller.scrollHeight - epsilon);
+	},
+
+	_scrollByViewport(direction) {
+		const scroller = this._scrollElement();
+		if (!scroller) {
+			return;
+		}
+		const delta = (direction === 'down' ? 1 : -1) * scroller.clientHeight;
+		if (typeof scroller.scrollBy === 'function') {
+			scroller.scrollBy({top: delta, behavior: 'smooth'});
+		} else {
+			scroller.scrollTop += delta;
+		}
+	},
+
+	// ---------------------------------------------------------------
+	// DOM building
+	// ---------------------------------------------------------------
+
+	_buildArrowButton(direction) {
+		// eslint-disable-next-line no-undef
+		const button = document.createElement('button');
+		button.type = 'button';
+		button.className = `comics-arrow comics-arrow-${direction}`;
+		button.setAttribute('aria-label', direction === 'down' ? 'Scroll comics down' : 'Scroll comics up');
+		button.textContent = direction === 'down' ? '↓' : '↑';
+		button.hidden = true;
+		button.addEventListener('click', () => this._scrollByViewport(direction));
+		return button;
+	},
+
+	_buildTile(feed, index) {
+		const state = this.feedStates[index] || this._newFeedState();
+
+		// eslint-disable-next-line no-undef
+		const tile = document.createElement('div');
+		tile.className = 'comic-tile';
+		if (state.stale) {
+			tile.classList.add('is-stale');
+		}
+
+		const titlebar = this._buildTitlebar(feed, state);
+		if (titlebar) {
+			tile.append(titlebar);
+		}
+		tile.append(this._buildBody(state, index));
+		return tile;
+	},
+
+	_feedName(feed, state) {
+		if (feed && typeof feed.title === 'string' && feed.title.trim()) {
+			return feed.title.trim();
+		}
+		if (state.comic) {
+			return state.comic.title || state.comic.itemTitle || 'Daily Comic';
+		}
+		return '';
+	},
+
+	_buildTitlebar(feed, state) {
+		// eslint-disable-next-line no-undef
 		const bar = document.createElement('div');
 		bar.className = 'comic-titlebar';
 
+		// eslint-disable-next-line no-undef
 		const text = document.createElement('div');
 		text.className = 'comic-title-text';
 
-		if (this.config.showTitle && this.comic) {
+		const name = this._feedName(feed, state);
+		if (this.config.showTitle && name) {
+			// eslint-disable-next-line no-undef
 			const title = document.createElement('div');
 			title.className = 'comic-title';
-			title.textContent = this.comic.title || 'Daily Comic';
+			title.textContent = name;
 			text.append(title);
 
-			if (this.config.showDate && this.comic.date) {
-				const when = new Date(this.comic.date);
+			if (this.config.showDate && state.comic && state.comic.date) {
+				const when = new Date(state.comic.date);
 				if (!Number.isNaN(when.getTime())) {
+					// eslint-disable-next-line no-undef
 					const date = document.createElement('div');
 					date.className = 'comic-date';
 					date.textContent = when.toLocaleDateString(undefined, {
@@ -115,7 +339,8 @@ Module.register('MMM-DailyComics', {
 			bar.append(text);
 		}
 
-		if (this.stale) {
+		if (state.stale) {
+			// eslint-disable-next-line no-undef
 			const stale = document.createElement('div');
 			stale.className = 'comic-stale';
 			stale.textContent = 'stale';
@@ -125,31 +350,35 @@ Module.register('MMM-DailyComics', {
 		return bar.childNodes.length ? bar : null;
 	},
 
-	_buildBody() {
+	_buildBody(state, index) {
+		// eslint-disable-next-line no-undef
 		const body = document.createElement('div');
 		body.className = 'comic-body';
 
-		if (this.comic) {
-			const imageUrl = this.imageFailed ? null : this._safeImageUrl(this.comic.imageUrl);
+		if (state.comic) {
+			const imageUrl = state.imageFailed ? null : this._safeImageUrl(state.comic.imageUrl);
 
 			if (imageUrl) {
-				body.append(this._buildImage(imageUrl));
+				body.append(this._buildImage(imageUrl, state, index));
 			} else {
 				// No extractable image (F7) or a failed image load (F8):
 				// plain text, never a broken-image icon.
+				// eslint-disable-next-line no-undef
 				const fallback = document.createElement('div');
 				fallback.className = 'comic-fallback';
-				fallback.textContent = this.imageFailed
+				fallback.textContent = state.imageFailed
 					? 'Comic unavailable'
-					: (this.comic.itemTitle || this.comic.title || 'No comic image available');
+					: (state.comic.itemTitle || state.comic.title || 'No comic image available');
 				body.append(fallback);
 			}
-		} else if (this.error) {
+		} else if (state.error) {
+			// eslint-disable-next-line no-undef
 			const error = document.createElement('div');
 			error.className = 'comic-error';
-			error.textContent = this.error;
+			error.textContent = state.error;
 			body.append(error);
 		} else {
+			// eslint-disable-next-line no-undef
 			const loading = document.createElement('div');
 			loading.className = 'comic-status';
 			loading.textContent = 'Loading …';
@@ -159,17 +388,23 @@ Module.register('MMM-DailyComics', {
 		return body;
 	},
 
-	_buildImage(url) {
+	_buildImage(url, state, index) {
+		// eslint-disable-next-line no-undef
 		const img = document.createElement('img');
 		img.className = 'comic-image';
 		img.src = url;
-		img.alt = this.comic.itemTitle || this.comic.title || 'Daily comic';
+		img.alt = state.comic.itemTitle || state.comic.title || 'Daily comic';
 		img.referrerPolicy = 'no-referrer';
+		img.addEventListener('load', () => {
+			this._reapplyScroll();
+			this._updateArrows();
+		});
 		img.addEventListener('error', () => {
-			if (this.imageFailed) {
+			const current = this.feedStates[index];
+			if (!current || current.imageFailed) {
 				return;
 			}
-			this.imageFailed = true;
+			current.imageFailed = true;
 			this.updateDom(this.config.animationSpeed);
 		});
 		return img;

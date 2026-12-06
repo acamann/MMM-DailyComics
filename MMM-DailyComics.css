@@ -1,32 +1,76 @@
-/* MMM-DailyComics — light, high-contrast theme matching config/custom.css tokens. */
+/* MMM-DailyComics — light, high-contrast theme matching config/custom.css tokens.
+ *
+ * "The Funny Papers": a fixed header, then a bounded scroll area holding a
+ * variable-height CSS grid of strips. Only the grid area scrolls.
+ */
 
 .daily-comics {
+  position: relative;
+  display: flex;
+  flex-direction: column;
   width: 100%;
-  height: 100vh;
+  height: 100%;
   box-sizing: border-box;
   overflow: hidden;
-  padding: 16px 24px;
+  padding: 10px 20px 16px;
   background: var(--theme-bg, #ffffff);
   color: var(--theme-text-primary, #202124);
 }
 
-/* Single column for v1. The future 2×2 layout only needs
-   grid-template-columns: repeat(2, 1fr) here plus a second tile. */
+/* Fixed page header (config.header). Rendered inside the panel, above the
+   scroll area, so it never scrolls away. */
+.comics-header {
+  flex: 0 0 auto;
+  font-size: 44px;
+  font-weight: bold;
+  line-height: 1.15;
+  padding-bottom: 8px;
+  margin-bottom: 10px;
+  border-bottom: 4px solid var(--theme-border, #e0e0e0);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Positioning context for the floating arrows; the scroll area fills it. */
+.comics-viewport {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.comics-scroll {
+  height: 100%;
+  box-sizing: border-box;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y; /* native vertical swipe on the strip area */
+  scrollbar-width: none; /* no visible scrollbar on the touch display */
+}
+
+.comics-scroll::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* Variable-height strips: each tile sizes to its content, rows are as tall as
+   their tallest tile, and nothing is stretched to a uniform height. */
 .comic-grid {
   display: grid;
-  grid-template-columns: 1fr;
-  grid-auto-rows: 1fr;
+  grid-template-columns: repeat(var(--comic-columns, 2), minmax(0, 1fr));
+  align-items: start;
   gap: 18px;
   width: 100%;
-  height: 100%;
   box-sizing: border-box;
 }
 
 .comic-tile {
   display: flex;
   flex-direction: column;
+  align-self: start;
   min-width: 0;
-  min-height: 0;
   border: 2px solid var(--theme-border, #e0e0e0);
   border-radius: 10px;
   overflow: hidden;
@@ -38,16 +82,17 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 16px;
-  padding: 10px 18px;
+  padding: 8px 16px;
   border-bottom: 2px solid var(--theme-border, #e0e0e0);
 }
 
 .comic-title-text {
   min-width: 0;
+  text-align: left; /* nameplate sits left, directly above its strip */
 }
 
 .comic-title {
-  font-size: 38px;
+  font-size: 32px;
   font-weight: bold;
   line-height: 1.2;
   overflow: hidden;
@@ -56,7 +101,7 @@
 }
 
 .comic-date {
-  font-size: 24px;
+  font-size: 22px;
   color: var(--theme-text-muted, #5f6368);
 }
 
@@ -64,7 +109,7 @@
    why it may not be today's. */
 .comic-stale {
   flex: 0 0 auto;
-  font-size: 20px;
+  font-size: 18px;
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--theme-text-muted, #5f6368);
@@ -72,25 +117,26 @@
 }
 
 .comic-body {
-  flex: 1 1 auto;
-  min-height: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 12px;
+  padding: 8px;
   box-sizing: border-box;
 }
 
+/* Column width, natural aspect ratio: tall Sunday strips and short weekday
+   strips both render uncropped. */
 .comic-image {
-  max-width: 100%;
-  max-height: 100%;
+  display: block;
+  width: 100%;
+  height: auto;
   object-fit: contain;
 }
 
 .comic-status,
 .comic-fallback {
   padding: 14px 10px;
-  font-size: 32px;
+  font-size: 28px;
   color: var(--theme-text-muted, #5f6368);
   text-align: center;
   overflow: hidden;
@@ -101,10 +147,58 @@
 }
 
 .comic-error {
-  padding: 14px 18px;
-  font-size: 28px;
+  padding: 12px 16px;
+  font-size: 24px;
+  line-height: 1.3;
   color: #b3261e;
   background: #fce8e6;
   border-radius: 8px;
   text-align: center;
+}
+
+/* -----------------------------------------------------
+   Floating scroll arrows (fixed while the strips scroll under them)
+   ----------------------------------------------------- */
+.comics-arrow {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  padding: 0;
+  box-sizing: border-box;
+  font-family: inherit;
+  font-size: 32px;
+  line-height: 1;
+  color: var(--theme-text-primary, #202124);
+  background: var(--theme-bg, #ffffff);
+  border: 2px solid var(--theme-border, #e0e0e0);
+  border-radius: 50%;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+  opacity: 0.92;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+/* 44px minimum touch target is exceeded by the 52px box. */
+.comics-arrow[hidden] {
+  display: none;
+}
+
+.comics-arrow:active {
+  background: rgba(0, 0, 0, 0.06);
+  opacity: 1;
+}
+
+.comics-arrow-up {
+  top: 8px;
+}
+
+.comics-arrow-down {
+  bottom: 10px;
 }

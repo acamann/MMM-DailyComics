@@ -1,9 +1,9 @@
 # MMM-DailyComics
 
 A [MagicMirror²](https://magicmirror.builders/) module that displays the
-**latest daily comic strip from an RSS feed** as a full-panel tile, with the
-comic's title. v1 shows one feed; the layout is tile-shaped so a future version
-can show up to four feeds in a 2×2 grid.
+**latest daily comic strip from any number of RSS feeds** as "The Funny
+Papers" — a newspaper-style page of strips, each with its own nameplate, laid
+out in a scrollable multi-column grid.
 
 ## Installation
 
@@ -24,38 +24,45 @@ Add to `config/config.js`:
   position: "fullscreen_below",
   config: {
     animationSpeed: 0,
+    header: "The Funny Papers",
+    columns: 2, // NEW: strip columns (default 2)
     updateInterval: 12 * 60 * 60 * 1000, // every 12 hours
     feeds: [
-      { title: "Peanuts", url: "${COMIC_DAILY_STRIP}" }
+      { title: "Peanuts", url: "${COMIC_DAILY_STRIP}" },
+      { title: "Calvin & Hobbes", url: "${COMIC_CALVIN_AND_HOBBES}" }
+      // ...any number of feeds
     ]
   }
 }
 ```
 
-Put the feed URL in `config/config.env` (never hardcode it in `config.js`):
+Put the feed URLs in `config/config.env` (never hardcode them in `config.js`):
 
 ```dotenv
-# RSS feed for MMM-DailyComics
+# RSS feeds for MMM-DailyComics
 COMIC_DAILY_STRIP=https://comiccaster.xyz/rss/peanuts
+COMIC_CALVIN_AND_HOBBES=https://comiccaster.xyz/rss/calvinandhobbes
 ```
 
 ### Options
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `feeds` | `[]` | Array of `{ title?, url }`. **v1 uses exactly the first entry**; extra entries are ignored with a console warning. `title` overrides the feed's own title. |
+| `feeds` | `[]` | **Any number** of `{ title?, url }` entries, each rendered as its own tile in config order. `title` overrides the feed's own title. |
+| `columns` | `2` | Number of strip columns. Must be a positive integer; `0`, negative or non-numeric values fall back to `2`, fractions are floored to at least `1`. |
 | `updateInterval` | `12 * 60 * 60 * 1000` | Milliseconds between refreshes. |
-| `header` | `""` | MagicMirror's built-in module header (e.g. `"Comics"`). Empty hides it. |
-| `showTitle` | `true` | Show the comic title bar inside the tile. |
-| `showDate` | `false` | Show the strip's publish date under the title. |
+| `header` | `""` | Page header, rendered fixed above the scrolling strips (e.g. `"The Funny Papers"`). Empty hides it. |
+| `showTitle` | `true` | Show each strip's name above it. |
+| `showDate` | `false` | Show the strip's publish date under its name. |
 | `animationSpeed` | `0` | MagicMirror's fade-in speed; `0` is instant. |
 
 ## How it works
 
-- `node_helper.js` fetches the feed (Node's global `fetch`, 15 s timeout,
-  redirects allowed, descriptive `User-Agent`) and parses it with
-  `fast-xml-parser`. The front end never fetches the feed (cross-origin) and
-  never receives raw feed HTML.
+- `node_helper.js` fetches **every** configured feed (Node's global `fetch`,
+  15 s timeout, redirects allowed, descriptive `User-Agent`) and parses each
+  with `fast-xml-parser`. Feeds are fetched independently: one bad URL, HTTP
+  error or malformed XML never blocks or blanks the others. The front end never
+  fetches a feed (cross-origin) and never receives raw feed HTML.
 - RSS 2.0 and Atom are supported. The newest item by `pubDate` / `updated` /
   `dc:date` wins, **preferring the newest item that actually has a strip
   image** so a text notice ("feed retiring", copyright notice) cannot hide the
@@ -65,13 +72,18 @@ COMIC_DAILY_STRIP=https://comiccaster.xyz/rss/peanuts
   `media:thumbnail` → first `<img src>` in `content:encoded` / `description` /
   Atom `content`. Relative URLs resolve against the feed URL; only `http:` /
   `https:` is accepted.
-- On a failed refresh the last good strip stays on screen with a subtle
-  `stale` label. A feed that has never loaded shows the error instead.
-- An image that fails to load in the browser shows "Comic unavailable"
-  rather than a broken-image icon.
+- On a failed refresh that feed's last good strip stays on screen with a
+  subtle `stale` label. A feed that has never loaded shows its own error in its
+  own tile.
+- An image that fails to load in the browser shows "Comic unavailable" in that
+  tile only, rather than a broken-image icon.
+- The strip grid scrolls vertically (native swipe on touch). Floating up/down
+  arrow buttons scroll by about one viewport and only appear when there is
+  somewhere to scroll. Scroll position survives re-renders.
 - Refreshes use a self-rescheduling `setTimeout`, cleared on `stop()`.
 
-Socket messages: `INIT` → `COMIC_DATA` / `COMIC_ERROR`.
+Socket messages: `INIT` → per feed `COMIC_DATA` / `COMIC_ERROR`, each carrying
+the feed's `feedIndex`.
 
 ## Tests
 
@@ -84,9 +96,12 @@ media, no-image and malformed-XML fixtures.
 
 ## Layout
 
-One tile filling the workspace: title bar (title + optional date), then the
-image area (`max-width/max-height: 100%; object-fit: contain`) so wide daily
-strips and taller Sunday strips both fit without scrolling.
+A fixed header, then a bounded scroll area holding a CSS grid of tiles
+(`columns` wide, default 2). Each tile is a nameplate (name + optional date,
+left-aligned) above its strip. Strips render at column width with natural
+aspect ratio, so tall Sunday strips and short weekday strips are both
+uncropped and rows are not forced to a uniform height. Only the grid scrolls;
+the header and the right nav dock stay put.
 
 ## License
 
