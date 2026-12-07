@@ -32,6 +32,10 @@ Add to `config/config.js`:
       { title: "Garfield", url: "${COMIC_GARFIELD}" },
       { title: "The Far Side", url: "${COMIC_FAR_SIDE}" }
       // ...any number of feeds
+    ],
+    archives: [
+      { title: "xkcd", manifest: "config/xkcd-kid-friendly.json" }
+      // ...any number of curated archives (see Archive mode below)
     ]
   }
 }
@@ -51,12 +55,27 @@ COMIC_FAR_SIDE=https://dyn.tedder.me/rss/farside/daily.json
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `feeds` | `[]` | **Any number** of `{ title?, url, showTitle?, showOnlyToday?, halfWidth? }` entries, each rendered as its own tile in config order. `title` overrides the feed's own title; `showTitle: false` hides that tile's nameplate (e.g. when the strip already prints its own name); `showOnlyToday: true` shows the strip only on the calendar date it was published (placeholder on other days) — for feeds that don't publish daily, e.g. a Sundays-only strip; `halfWidth: true` renders the tile at half a normal tile's width (for taller/portrait strips; consecutive half-width tiles pair up in a row). |
+| `archives` | `[]` | **Any number** of `{ title?, manifest, showTitle? }` entries, each rendered as its own tile after the RSS feeds. `manifest` is a served-manifest JSON file (path relative to the MagicMirror root, e.g. `"config/xkcd-kid-friendly.json"`, or absolute) holding a curated comic pool; one strip per archive rotates daily by local date (see Archive mode). |
 | `columns` | `2` | Number of strip columns. Must be a positive integer; `0`, negative or non-numeric values fall back to `2`, fractions are floored to at least `1`. |
 | `refreshAt` | `"06:00"` | Local time of day (`"HH:MM"`, 24-hour, on the machine running `node_helper.js`) at which every feed is fetched together, once daily. Strips load immediately on startup, then the next fetch is scheduled for the next `refreshAt`. Invalid values fall back to `"06:00"`. (Replaces the old `updateInterval` milliseconds option — remove it from existing configs.) |
 | `header` | `""` | Page header, rendered fixed above the scrolling strips (e.g. `"The Funny Papers"`). Empty hides it. |
 | `showTitle` | `true` | Show each strip's name above it (per-feed `feeds[].showTitle` overrides this). |
 | `showDate` | `false` | Show the strip's publish date under its name. |
 | `animationSpeed` | `0` | MagicMirror's fade-in speed; `0` is instant. |
+
+## Archive mode
+
+An archive entry points at a **served manifest** JSON file: a curated pool of
+comics (`{version, attribution: {creator, license, ...}, comics: [{num,
+title, date, imageUrl, sourceUrl, alt}]}` — see `parseArchive.js`). The
+helper re-reads the file on every refresh and picks
+`comics[localDayNumber % comics.length]`, so the tile rotates deterministically
+once per calendar day and a refreshed manifest (e.g. an extended curated pool
+dropped in by automation) takes effect at the next refresh with no config
+change. Archive tiles show the strip's own title under the archive nameplate
+plus the manifest's attribution line (creator · license). Images stay remote.
+A missing/invalid manifest surfaces as that tile's error state only; the last
+good pick stays visible (stale) across failed refreshes.
 
 ## How it works
 

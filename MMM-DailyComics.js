@@ -12,7 +12,8 @@
 // eslint-disable-next-line no-undef
 Module.register('MMM-DailyComics', {
 	defaults: {
-		feeds: [], // [{title?, url}] — any number of feeds
+		feeds: [], // [{title?, url}] — any number of RSS/Atom feeds
+		archives: [], // [{title?, manifest}] — curated pools, one strip/day each (see parseArchive.js)
 		columns: 2, // strip columns; invalid values fall back to 2
 		refreshAt: '06:00', // fetch every feed together once daily at this local time
 		header: '', // page header rendered inside the bounded panel
@@ -36,7 +37,10 @@ Module.register('MMM-DailyComics', {
 		this._drag = null;
 
 		this.feeds = Array.isArray(this.config.feeds) ? this.config.feeds : [];
-		this.feedStates = this.feeds.map(() => this._newFeedState());
+		this.archives = Array.isArray(this.config.archives) ? this.config.archives : [];
+		// Tiles are feeds first, then archives (feedIndex space is shared).
+		this.sources = [...this.feeds, ...this.archives];
+		this.feedStates = this.sources.map(() => this._newFeedState());
 
 		// Image loads change tile heights, which changes whether the arrows
 		// should be visible.
@@ -45,6 +49,7 @@ Module.register('MMM-DailyComics', {
 
 		this.sendSocketNotification('INIT', {
 			feeds: this.feeds,
+			archives: this.archives,
 			refreshAt: this.config.refreshAt
 		});
 	},
@@ -88,7 +93,7 @@ Module.register('MMM-DailyComics', {
 			wrapper.append(header);
 		}
 
-		if (!this.feeds.length) {
+		if (!this.sources.length) {
 			const empty = document.createElement('div');
 			empty.className = 'comic-status';
 			empty.textContent = 'No comic feeds configured.';
@@ -122,7 +127,7 @@ Module.register('MMM-DailyComics', {
 		grid.className = 'comic-grid';
 		grid.style.setProperty('--comic-columns', String(this._columnCount()));
 
-		this.feeds.forEach((feed, index) => {
+		this.sources.forEach((feed, index) => {
 			grid.append(this._buildTile(feed, index));
 		});
 
@@ -415,6 +420,16 @@ Module.register('MMM-DailyComics', {
 			title.textContent = name;
 			text.append(title);
 
+			// Archive strips also carry their own title (some jokes depend
+			// on it); RSS tiles keep the plain nameplate.
+			if (state.comic && state.comic.showItemTitle && state.comic.itemTitle && state.comic.itemTitle !== name) {
+				// eslint-disable-next-line no-undef
+				const itemTitle = document.createElement('div');
+				itemTitle.className = 'comic-item-title';
+				itemTitle.textContent = state.comic.itemTitle;
+				text.append(itemTitle);
+			}
+
 			if (this.config.showDate && state.comic && state.comic.date) {
 				const when = new Date(state.comic.date);
 				if (!Number.isNaN(when.getTime())) {
@@ -426,6 +441,14 @@ Module.register('MMM-DailyComics', {
 					});
 					text.append(date);
 				}
+			}
+
+			if (state.comic && state.comic.attribution) {
+				// eslint-disable-next-line no-undef
+				const attribution = document.createElement('div');
+				attribution.className = 'comic-attribution';
+				attribution.textContent = state.comic.attribution;
+				text.append(attribution);
 			}
 		}
 
@@ -449,7 +472,7 @@ Module.register('MMM-DailyComics', {
 		const body = document.createElement('div');
 		body.className = 'comic-body';
 
-		const feed = this.feeds[index];
+		const feed = this.sources[index];
 		if (state.comic && feed && feed.showOnlyToday && state.comic.publishedToday === false) {
 			// This feed didn't publish today (e.g. FoxTrot is Sundays
 			// only): show a placeholder instead of keeping its previous

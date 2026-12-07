@@ -1,9 +1,11 @@
 /* MMM-DailyComics node helper
  *
- * Owns fetching and parsing of every configured comic RSS feed. The front
+ * Owns fetching and parsing of every configured comic RSS feed, plus the
+ * generic archive mode: curated manifests (local JSON files) from which one
+ * strip per archive is picked deterministically by local date. The front
  * end never fetches the feeds directly (cross-origin) and never receives raw
  * feed HTML. Socket notifications:
- *   INIT {feeds, refreshAt}
+ *   INIT {feeds, archives, refreshAt}
  *
  * Feeds are fetched immediately on INIT (startup/catch-up), then once a
  * day at the local `refreshAt` time (default 06:00, schedule.js) so every
@@ -13,8 +15,11 @@
  *   COMIC_ERROR {feedIndex, message, comic}  comic = last good comic, or null
  */
 
+const fs = require('node:fs');
+const path = require('node:path');
 const NodeHelper = require('node_helper');
 const { parseFeed } = require('./parseFeed');
+const { parseServedManifest, pickByLocalDate } = require('./parseArchive');
 const { DEFAULT_REFRESH_AT, parseRefreshAt, normalizeRefreshAt, nextRefreshAt, isPublishedToday } = require('./schedule');
 
 const FETCH_TIMEOUT_MS = 30 * 1000;
@@ -29,6 +34,8 @@ module.exports = NodeHelper.create({
 		this.config = null;
 		// Last successful comic per feed URL, kept across failed refreshes.
 		this.lastGood = new Map();
+		// Last successful pick per archive tile index.
+		this.lastGoodArchive = new Map();
 	},
 
 	stop() {
@@ -48,6 +55,23 @@ module.exports = NodeHelper.create({
 	_feeds() {
 		const feeds = this.config && this.config.feeds;
 		return Array.isArray(feeds) ? feeds : [];
+	},
+
+	_archives() {
+		const archives = this.config && this.config.archives;
+		return Array.isArray(archives) ? archives : [];
+	},
+
+	// Archive manifest paths are resolved against the MagicMirror root
+	// (cwd when the server starts, e.g. "config/xkcd-kid-friendly.json"),
+	// falling back to the module's parent directory; absolute paths win.
+	_resolveManifestPath(manifestPath) {
+		if (path.isAbsolute(manifestPath)) return manifestPath;
+		const candidates = [
+			path.resolve(process.cwd(), manifestPath),
+			path.resolve(__dirname, '..', '..', manifestPath)
+		];
+		return candidates.find(candidate => fs.existsSync(candidate)) || candidates[0];
 	},
 
 	_scheduleNext() {
@@ -80,11 +104,16 @@ module.exports = NodeHelper.create({
 		this._updating = true;
 
 		const feeds = this._feeds();
+		const archives = this._archives();
 
-		// Every feed is independent: one bad URL, HTTP error or malformed XML
-		// must not block or blank the others. allSettled also guarantees the
-		// next refresh is scheduled even if a send fails unexpectedly.
-		await Promise.allSettled(feeds.map((feed, index) => this._updateFeed(feed, index)));
+		// Every feed/archive is independent: one bad URL, HTTP error or
+		// malformed XML must not block or blank the others. allSettled also
+		// guarantees the next refresh is scheduled even if a send fails
+		// unexpectedly. Archive tiles follow the RSS tiles in config order,
+		// so their feedIndex values are offset by the feed count.
+		const jobs = feeds.map((feed, index) => this._updateFeed(feed, index));
+		archives.forEach((archive, i) => jobs.push(this._updateArchive(archive, feeds.length + i)));
+		await Promise.allSettled(jobs);
 
 		this._updating = false;
 		this._scheduleNext();
@@ -178,6 +207,63 @@ module.exports = NodeHelper.create({
 				feedIndex: index,
 				message,
 				comic: lastGood ? {...lastGood, publishedToday: isPublishedToday(lastGood.date)} : null
+			});
+		}
+	},
+
+	// Archive mode: read a curated served manifest (local JSON) and pick
+	// today's strip deterministically by local date. The file is re-read on
+	// every refresh, so dropping in a refreshed pool (newly curated strips)
+	// extends the rotation without touching config or restarting. Any
+	// failure (missing file, bad JSON, no valid comics) surfaces on this
+	// tile only, keeping the last good pick visible.
+	_updateArchive(archive, index) {
+		const label = (archive && typeof archive.title === 'string' && archive.title.trim()) || `archive ${index + 1}`;
+		const manifestPath = archive && typeof archive.manifest === 'string' ? archive.manifest.trim() : '';
+
+		if (!manifestPath || manifestPath.includes('${')) {
+			const message = `No archive manifest configured for "${label}". Set archives[].manifest in config.js to a served manifest JSON file.`;
+			console.error(`MMM-DailyComics: ${message}`);
+			this.sendSocketNotification('COMIC_ERROR', {
+				feedIndex: index,
+				message,
+				comic: this.lastGoodArchive.get(index) || null
+			});
+			return;
+		}
+
+		try {
+			const resolved = this._resolveManifestPath(manifestPath);
+			const parsed = parseServedManifest(JSON.parse(fs.readFileSync(resolved, 'utf8')));
+			const { comic: picked } = pickByLocalDate(parsed.comics, new Date());
+			const comic = {
+				title: (archive.title && String(archive.title).trim()) || 'Daily Comic',
+				// The strip's own title, shown under the archive nameplate.
+				itemTitle: picked.title,
+				imageUrl: picked.imageUrl,
+				link: picked.sourceUrl,
+				// Date-only strings are anchored at local noon so the front
+				// end's locale formatting cannot shift them by a day.
+				date: picked.date && /^\d{4}-\d{2}-\d{2}$/.test(picked.date) ? `${picked.date}T12:00:00` : picked.date || null,
+				// Archive picks are always "today's" serving, never stale placeholders.
+				publishedToday: true,
+				showItemTitle: true,
+				attribution: parsed.attribution,
+				caption: null
+			};
+			this.lastGoodArchive.set(index, comic);
+			this.sendSocketNotification('COMIC_DATA', {
+				feedIndex: index,
+				updatedAt: new Date().toISOString(),
+				comic
+			});
+		} catch (err) {
+			const message = `MMM-DailyComics: could not load archive "${label}" — ${err && err.message ? err.message : err}`;
+			console.error(message);
+			this.sendSocketNotification('COMIC_ERROR', {
+				feedIndex: index,
+				message,
+				comic: this.lastGoodArchive.get(index) || null
 			});
 		}
 	}

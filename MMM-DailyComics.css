@@ -113,6 +113,21 @@
   color: var(--theme-text-muted, #5f6368);
 }
 
+/* Archive strips: the strip's own title under the archive nameplate, then
+   the creator/license attribution line (e.g. xkcd, CC BY-NC 2.5). */
+.comic-item-title {
+  font-size: 24px;
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.comic-attribution {
+  font-size: 18px;
+  color: var(--theme-text-muted, #5f6368);
+}
+
 /* Subtle stale marker: the strip stays readable, the label just explains
    why it may not be today's. */
 .comic-stale {
