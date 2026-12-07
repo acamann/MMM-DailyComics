@@ -3,7 +3,11 @@
  * Owns fetching and parsing of every configured comic RSS feed. The front
  * end never fetches the feeds directly (cross-origin) and never receives raw
  * feed HTML. Socket notifications:
- *   INIT {feeds, updateInterval}
+ *   INIT {feeds, refreshAt}
+ *
+ * Feeds are fetched immediately on INIT (startup/catch-up), then once a
+ * day at the local `refreshAt` time (default 06:00, schedule.js) so every
+ * tile updates together in a single morning fetch.
  * and receives, per feed (feedIndex = position in the feeds array):
  *   COMIC_DATA  {feedIndex, updatedAt, comic: {title, itemTitle, imageUrl, link, date}}
  *   COMIC_ERROR {feedIndex, message, comic}  comic = last good comic, or null
@@ -11,10 +15,10 @@
 
 const NodeHelper = require('node_helper');
 const { parseFeed } = require('./parseFeed');
+const { DEFAULT_REFRESH_AT, parseRefreshAt, normalizeRefreshAt, nextRefreshAt, isPublishedToday } = require('./schedule');
 
 const FETCH_TIMEOUT_MS = 30 * 1000;
 const FETCH_RETRY_DELAY_MS = 5 * 1000;
-const DEFAULT_UPDATE_INTERVAL = 12 * 60 * 60 * 1000;
 const USER_AGENT = 'MMM-DailyComics/1.0 (+https://github.com/acamann/MMM-DailyComics)';
 
 module.exports = NodeHelper.create({
@@ -50,9 +54,20 @@ module.exports = NodeHelper.create({
 		if (this.updateTimer) {
 			clearTimeout(this.updateTimer);
 		}
-		const configured = Number(this.config && this.config.updateInterval);
-		const delay = configured > 0 ? configured : DEFAULT_UPDATE_INTERVAL;
-		this.updateTimer = setTimeout(() => this._update(), delay);
+		// Once a day at the configured local time (`refreshAt`), not on a
+		// rolling interval from process start: an interval anchored to
+		// startup fires at arbitrary times of day, so a refresh landing
+		// between two feeds' publish times shows a mixed-age page (new
+		// strips for some feeds, yesterday's for others) and flips tiles
+		// again mid-day. Invalid values fall back to the default.
+		const configured = this.config && this.config.refreshAt;
+		if (configured !== undefined && configured !== null && !parseRefreshAt(configured)) {
+			console.warn(`MMM-DailyComics: invalid refreshAt "${configured}", falling back to ${DEFAULT_REFRESH_AT}`);
+		}
+		const refreshAt = normalizeRefreshAt(configured);
+		const next = nextRefreshAt(refreshAt);
+		this.updateTimer = setTimeout(() => this._update(), next.getTime() - Date.now());
+		console.log(`MMM-DailyComics: next refresh at ${next.toLocaleString()} (daily at ${refreshAt})`);
 	},
 
 	async _update() {
@@ -135,7 +150,14 @@ module.exports = NodeHelper.create({
 				itemTitle: parsed.itemTitle,
 				imageUrl: parsed.imageUrl,
 				link: parsed.link,
-				date: parsed.date
+				date: parsed.date,
+				// Whether this strip is today's, for per-feed
+				// `showOnlyToday` (front end shows a placeholder instead
+				// of an older strip on days the feed didn't publish).
+				publishedToday: isPublishedToday(parsed.date),
+				// Caption printed underneath the strip (JSON Feed
+				// content_html text, e.g. The Far Side); null for XML feeds.
+				caption: parsed.caption || null
 			};
 
 			this.lastGood.set(url, comic);
@@ -148,11 +170,14 @@ module.exports = NodeHelper.create({
 			const message = `MMM-DailyComics: could not load "${label}" — ${err && err.message ? err.message : err}`;
 			console.error(message);
 			// Keep this feed's last good strip on screen (marked stale) instead
-			// of blanking its tile on a transient failure.
+			// of blanking its tile on a transient failure. Recompute
+			// publishedToday against today: a Sunday strip kept through a
+			// failed Monday refresh is no longer "today".
+			const lastGood = this.lastGood.get(url) || null;
 			this.sendSocketNotification('COMIC_ERROR', {
 				feedIndex: index,
 				message,
-				comic: this.lastGood.get(url) || null
+				comic: lastGood ? {...lastGood, publishedToday: isPublishedToday(lastGood.date)} : null
 			});
 		}
 	}

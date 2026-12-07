@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { parseFeed, firstImgSrc, resolveUrl } = require('../parseFeed');
+const { parseFeed, firstImgSrc, resolveUrl, htmlToText } = require('../parseFeed');
 
 function fixture(name) {
 	return fs.readFileSync(path.join(__dirname, 'fixtures', name), 'utf8');
@@ -22,6 +22,7 @@ test('RSS 2.0 enclosure: selects the newest item', () => {
 	assert.equal(comic.imageUrl, 'https://cdn.example.com/newest.jpg');
 	assert.equal(comic.link, 'https://example.com/comics/newest');
 	assert.equal(comic.date, '2024-01-02T00:00:00.000Z');
+	assert.equal(comic.caption, null); // captions only come from JSON Feed content_html
 });
 
 test('Atom: <img> inside content', () => {
@@ -106,4 +107,44 @@ test('resolveUrl accepts http(s) and rejects everything else', () => {
 	assert.equal(resolveUrl('javascript:alert(1)', 'https://example.com/feed'), null);
 	assert.equal(resolveUrl('data:image/png;base64,AAAA', 'https://example.com/feed'), null);
 	assert.equal(resolveUrl('', 'https://example.com/feed'), null);
+});
+
+test('JSON Feed: newest item with an image wins; caption comes from content_html', () => {
+	const comic = parseFeed(fixture('json-feed-content.json'), 'https://dyn.tedder.me/rss/farside/daily.json');
+
+	assert.equal(comic.feedTitle, 'Far Side scraped daily feed');
+	assert.equal(comic.itemTitle, '');
+	// The Dec 8 text-only notice must not hide the Dec 7 strip.
+	assert.equal(comic.imageUrl, 'https://cdn.example.com/newest.jpg');
+	assert.equal(comic.link, 'https://www.thefarside.com/2026/12/07/0');
+	assert.equal(comic.date, '2026-12-07T07:45:35.000Z');
+	assert.equal(comic.caption, '“First” & foremost Second line');
+});
+
+test('JSON Feed without any image falls back to the newest item and its text', () => {
+	const json = JSON.stringify({
+		version: 'https://jsonfeed.org/version/1',
+		title: 'Text only',
+		items: [
+			{date_published: '2026-12-06T00:00:00+00:00', url: 'https://example.com/older', content_html: '<p>Older text</p>'},
+			{date_published: '2026-12-07T00:00:00+00:00', url: 'https://example.com/newer', content_html: '<p>Just text</p>'}
+		]
+	});
+	const comic = parseFeed(json, 'https://example.com/feed.json');
+
+	assert.equal(comic.imageUrl, null);
+	assert.equal(comic.caption, 'Just text');
+	assert.equal(comic.date, '2026-12-07T00:00:00.000Z');
+});
+
+test('malformed JSON throws a JSON feed error', () => {
+	assert.throws(() => parseFeed('{not json', 'https://example.com/feed.json'), /Invalid JSON feed/);
+	assert.throws(() => parseFeed('{"nope": true}', 'https://example.com/feed.json'), /Unrecognized JSON feed/);
+});
+
+test('htmlToText strips tags and scripts, decodes entities, collapses whitespace', () => {
+	assert.equal(htmlToText('<p>a<br>b &amp; c</p><script>evil()</script>'), 'a b & c');
+	assert.equal(htmlToText('<img src="x.jpg"><br />Animal lures'), 'Animal lures');
+	assert.equal(htmlToText(''), '');
+	assert.equal(htmlToText(null), '');
 });

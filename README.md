@@ -26,10 +26,11 @@ Add to `config/config.js`:
     animationSpeed: 0,
     header: "The Funny Papers",
     columns: 2, // NEW: strip columns (default 2)
-    updateInterval: 12 * 60 * 60 * 1000, // every 12 hours
+    refreshAt: "06:00", // fetch every feed together once daily at 06:00 local time
     feeds: [
-      { title: "Peanuts", url: "${COMIC_DAILY_STRIP}" },
-      { title: "Calvin & Hobbes", url: "${COMIC_CALVIN_AND_HOBBES}" }
+      { title: "Peanuts", url: "${COMIC_PEANUTS}" },
+      { title: "Garfield", url: "${COMIC_GARFIELD}" },
+      { title: "The Far Side", url: "${COMIC_FAR_SIDE}" }
       // ...any number of feeds
     ]
   }
@@ -40,17 +41,18 @@ Put the feed URLs in `config/config.env` (never hardcode them in `config.js`):
 
 ```dotenv
 # RSS feeds for MMM-DailyComics
-COMIC_DAILY_STRIP=https://comiccaster.xyz/rss/peanuts
-COMIC_CALVIN_AND_HOBBES=https://comiccaster.xyz/rss/calvinandhobbes
+COMIC_PEANUTS=https://comiccaster.xyz/rss/peanuts
+COMIC_GARFIELD=https://comiccaster.xyz/rss/garfield
+COMIC_FAR_SIDE=https://dyn.tedder.me/rss/farside/daily.json
 ```
 
 ### Options
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `feeds` | `[]` | **Any number** of `{ title?, url, showTitle? }` entries, each rendered as its own tile in config order. `title` overrides the feed's own title; `showTitle: false` hides that tile's nameplate (e.g. when the strip already prints its own name). |
+| `feeds` | `[]` | **Any number** of `{ title?, url, showTitle?, showOnlyToday?, halfWidth? }` entries, each rendered as its own tile in config order. `title` overrides the feed's own title; `showTitle: false` hides that tile's nameplate (e.g. when the strip already prints its own name); `showOnlyToday: true` shows the strip only on the calendar date it was published (placeholder on other days) — for feeds that don't publish daily, e.g. a Sundays-only strip; `halfWidth: true` renders the tile at half a normal tile's width (for taller/portrait strips; consecutive half-width tiles pair up in a row). |
 | `columns` | `2` | Number of strip columns. Must be a positive integer; `0`, negative or non-numeric values fall back to `2`, fractions are floored to at least `1`. |
-| `updateInterval` | `12 * 60 * 60 * 1000` | Milliseconds between refreshes. |
+| `refreshAt` | `"06:00"` | Local time of day (`"HH:MM"`, 24-hour, on the machine running `node_helper.js`) at which every feed is fetched together, once daily. Strips load immediately on startup, then the next fetch is scheduled for the next `refreshAt`. Invalid values fall back to `"06:00"`. (Replaces the old `updateInterval` milliseconds option — remove it from existing configs.) |
 | `header` | `""` | Page header, rendered fixed above the scrolling strips (e.g. `"The Funny Papers"`). Empty hides it. |
 | `showTitle` | `true` | Show each strip's name above it (per-feed `feeds[].showTitle` overrides this). |
 | `showDate` | `false` | Show the strip's publish date under its name. |
@@ -60,7 +62,7 @@ COMIC_CALVIN_AND_HOBBES=https://comiccaster.xyz/rss/calvinandhobbes
 
 - `node_helper.js` fetches **every** configured feed (Node's global `fetch`,
   15 s timeout, redirects allowed, descriptive `User-Agent`) and parses each
-  with `fast-xml-parser`. Feeds are fetched independently: one bad URL, HTTP
+  one (`fast-xml-parser` for RSS/Atom; JSON Feed v1 natively). Feeds are fetched independently: one bad URL, HTTP
   error or malformed XML never blocks or blanks the others. The front end never
   fetches a feed (cross-origin) and never receives raw feed HTML.
 - RSS 2.0 and Atom are supported. The newest item by `pubDate` / `updated` /
@@ -75,12 +77,16 @@ COMIC_CALVIN_AND_HOBBES=https://comiccaster.xyz/rss/calvinandhobbes
 - On a failed refresh that feed's last good strip stays on screen with a
   subtle `stale` label. A feed that has never loaded shows its own error in its
   own tile.
+- JSON Feed items take their strip image from the item's `image` field or the
+  first `<img>` in `content_html`; the rest of the full `content_html` text
+  (e.g. The Far Side's caption printed underneath the strip) is rendered as
+  plain text below the image.
 - An image that fails to load in the browser shows "Comic unavailable" in that
   tile only, rather than a broken-image icon.
 - The strip grid scrolls vertically (native swipe on touch). Floating up/down
   arrow buttons scroll by about one viewport and only appear when there is
   somewhere to scroll. Scroll position survives re-renders.
-- Refreshes use a self-rescheduling `setTimeout`, cleared on `stop()`.
+- Refreshes use a self-rescheduling `setTimeout` to the next local `refreshAt` (cleared on `stop()`), with an immediate fetch on startup. Because every feed is fetched in the same daily round, the page updates coherently once a day instead of flipping tiles at arbitrary times. A feed that publishes less often than daily (e.g. weekly, or Mon/Wed/Fri) or later in the day than `refreshAt` simply keeps showing its latest strip until the next daily fetch — that is the publisher's cadence, not a scheduling miss. With `showOnlyToday: true` on a feed, off-days show a "No new … today" placeholder instead of the previous strip.
 
 Socket messages: `INIT` → per feed `COMIC_DATA` / `COMIC_ERROR`, each carrying
 the feed's `feedIndex`.
@@ -92,7 +98,8 @@ npm test
 ```
 
 Runs the `node:test` parser suite against RSS 2.0, Atom, CDATA, relative-URL,
-media, no-image and malformed-XML fixtures.
+media, no-image, malformed-XML and JSON Feed (`content_html` caption)
+fixtures, plus scheduling tests for `refreshAt` / `showOnlyToday` dates.
 
 ## Layout
 

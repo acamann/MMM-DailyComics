@@ -58,10 +58,14 @@
 }
 
 /* Variable-height strips: each tile sizes to its content, rows are as tall as
-   their tallest tile, and nothing is stretched to a uniform height. */
+   their tallest tile, and nothing is stretched to a uniform height.
+   The grid is internally doubled (2 units per configured column) so a
+   half-width tile (grid-column: span 1) renders at half a normal tile's
+   width (span 2) at any `columns` setting; consecutive half-width tiles
+   pair up in one row. */
 .comic-grid {
   display: grid;
-  grid-template-columns: repeat(var(--comic-columns, 2), minmax(0, 1fr));
+  grid-template-columns: repeat(calc(var(--comic-columns, 2) * 2), minmax(0, 1fr));
   align-items: start;
   gap: 18px;
   width: 100%;
@@ -75,6 +79,11 @@
   min-width: 0;
   overflow: hidden;
   background: var(--theme-bg, #ffffff);
+  grid-column: span 2;
+}
+
+.comic-tile.is-half {
+  grid-column: span 1;
 }
 
 .comic-titlebar {
@@ -133,6 +142,22 @@
   -webkit-user-drag: none;
   user-select: none;
   -webkit-user-select: none;
+}
+
+/* Image + caption printed underneath it (e.g. The Far Side). */
+.comic-figure {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+.comic-caption {
+  margin-top: 8px;
+  font-size: 22px;
+  line-height: 1.15;
+  color: var(--theme-text-primary, #202124);
+  text-align: center;
+  overflow-wrap: break-word;
 }
 
 .comic-status,

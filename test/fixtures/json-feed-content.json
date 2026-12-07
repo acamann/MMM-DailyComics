@@ -1,0 +1,28 @@
+{
+	"version": "https://jsonfeed.org/version/1",
+	"title": "Far Side scraped daily feed",
+	"home_page_url": "https://www.thefarside.com/",
+	"feed_url": "https://dyn.tedder.me/rss/farside/daily.json",
+	"items": [
+		{
+			"date_published": "2026-12-05T09:43:04+00:00",
+			"id": "https://www.thefarside.com/2026/12/05/0",
+			"url": "https://www.thefarside.com/2026/12/05/0",
+			"image": "https://cdn.example.com/older.jpg",
+			"content_html": "<img src=\"https://cdn.example.com/older.jpg\"><br />Older caption"
+		},
+		{
+			"date_published": "2026-12-07T07:45:35+00:00",
+			"id": "https://www.thefarside.com/2026/12/07/0",
+			"url": "https://www.thefarside.com/2026/12/07/0",
+			"image": "https://cdn.example.com/newest.jpg",
+			"content_html": "<img src=\"https://cdn.example.com/newest.jpg\" srcset=\"https://cdn.example.com/newest.jpg 2x\"> <br />\u201cFirst\u201d &amp; foremost<br />Second line"
+		},
+		{
+			"date_published": "2026-12-08T07:45:35+00:00",
+			"id": "https://www.thefarside.com/notice",
+			"url": "https://www.thefarside.com/notice",
+			"content_html": "<p>Feed retiring soon</p>"
+		}
+	]
+}

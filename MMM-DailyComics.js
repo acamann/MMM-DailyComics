@@ -14,7 +14,7 @@ Module.register('MMM-DailyComics', {
 	defaults: {
 		feeds: [], // [{title?, url}] — any number of feeds
 		columns: 2, // strip columns; invalid values fall back to 2
-		updateInterval: 12 * 60 * 60 * 1000, // every 12 hours
+		refreshAt: '06:00', // fetch every feed together once daily at this local time
 		header: '', // page header rendered inside the bounded panel
 		showTitle: true, // per-strip name above each strip
 		showDate: false, // strip publish date under the name
@@ -45,7 +45,7 @@ Module.register('MMM-DailyComics', {
 
 		this.sendSocketNotification('INIT', {
 			feeds: this.feeds,
-			updateInterval: this.config.updateInterval
+			refreshAt: this.config.refreshAt
 		});
 	},
 
@@ -372,6 +372,9 @@ Module.register('MMM-DailyComics', {
 		// eslint-disable-next-line no-undef
 		const tile = document.createElement('div');
 		tile.className = 'comic-tile';
+		if (feed && feed.halfWidth) {
+			tile.classList.add('is-half');
+		}
 		if (state.stale) {
 			tile.classList.add('is-stale');
 		}
@@ -446,11 +449,39 @@ Module.register('MMM-DailyComics', {
 		const body = document.createElement('div');
 		body.className = 'comic-body';
 
-		if (state.comic) {
+		const feed = this.feeds[index];
+		if (state.comic && feed && feed.showOnlyToday && state.comic.publishedToday === false) {
+			// This feed didn't publish today (e.g. FoxTrot is Sundays
+			// only): show a placeholder instead of keeping its previous
+			// strip up all week. The helper stamps publishedToday on
+			// every comic it sends.
+			// eslint-disable-next-line no-undef
+			const placeholder = document.createElement('div');
+			placeholder.className = 'comic-fallback';
+			placeholder.textContent = `No new ${this._feedName(feed, state)} today`;
+			body.append(placeholder);
+		} else if (state.comic) {
 			const imageUrl = state.imageFailed ? null : this._safeImageUrl(state.comic.imageUrl);
 
 			if (imageUrl) {
-				body.append(this._buildImage(imageUrl, state, index));
+				const image = this._buildImage(imageUrl, state, index);
+				if (state.comic.caption) {
+					// Caption printed underneath the strip (e.g. The Far
+					// Side, from its JSON Feed content_html): plain text
+					// under the image, never injected HTML.
+					// eslint-disable-next-line no-undef
+					const figure = document.createElement('div');
+					figure.className = 'comic-figure';
+					figure.append(image);
+					// eslint-disable-next-line no-undef
+					const caption = document.createElement('div');
+					caption.className = 'comic-caption';
+					caption.textContent = state.comic.caption;
+					figure.append(caption);
+					body.append(figure);
+				} else {
+					body.append(image);
+				}
 			} else {
 				// No extractable image (F7) or a failed image load (F8):
 				// plain text, never a broken-image icon.
@@ -459,7 +490,7 @@ Module.register('MMM-DailyComics', {
 				fallback.className = 'comic-fallback';
 				fallback.textContent = state.imageFailed
 					? 'Comic unavailable'
-					: (state.comic.itemTitle || state.comic.title || 'No comic image available');
+					: (state.comic.caption || state.comic.itemTitle || state.comic.title || 'No comic image available');
 				body.append(fallback);
 			}
 		} else if (state.error) {

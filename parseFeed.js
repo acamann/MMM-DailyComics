@@ -100,6 +100,45 @@ function firstImgSrc(html) {
 	return (match[1] || match[2] || match[3] || '').trim() || null;
 }
 
+const NAMED_ENTITIES = {
+	amp: '&',
+	lt: '<',
+	gt: '>',
+	quot: '"',
+	apos: "'",
+	nbsp: ' '
+};
+
+function decodeHtmlEntities(value) {
+	return String(value).replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);/g, (match, entity) => {
+		if (entity.startsWith('#x') || entity.startsWith('#X')) {
+			const code = Number.parseInt(entity.slice(2), 16);
+			return Number.isNaN(code) ? match : String.fromCodePoint(code);
+		}
+		if (entity.startsWith('#')) {
+			const code = Number.parseInt(entity.slice(1), 10);
+			return Number.isNaN(code) ? match : String.fromCodePoint(code);
+		}
+		return Object.prototype.hasOwnProperty.call(NAMED_ENTITIES, entity) ? NAMED_ENTITIES[entity] : match;
+	});
+}
+
+// Plain text of an HTML fragment: tags (and script/style blocks) removed,
+// entities decoded, whitespace collapsed. JSON Feed items carry their
+// caption as text alongside the <img> in content_html (e.g. The Far
+// Side's printed caption underneath the strip); the front end renders
+// this via textContent, never as HTML.
+function htmlToText(html) {
+	if (!html) {
+		return '';
+	}
+	const withoutBlocks = String(html)
+		.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
+		.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
+		.replace(/<[^>]*>/g, ' ');
+	return decodeHtmlEntities(withoutBlocks).replace(/\s+/g, ' ').trim();
+}
+
 // Resolve against the feed URL and accept only http(s). Anything else
 // (javascript:, data:, malformed) is dropped rather than rendered.
 function resolveUrl(raw, baseUrl) {
@@ -266,16 +305,77 @@ function readFeed(doc) {
 	throw new Error('Unrecognized feed format: expected RSS 2.0 or Atom XML.');
 }
 
+// JSON Feed (jsonfeed.org v1) support, e.g. the Far Side daily feed at
+// dyn.tedder.me/rss/farside/daily.json. Items carry an `image` field and
+// a content_html holding the <img> plus the strip's printed caption
+// underneath it; the caption text is returned separately (as plain text)
+// so the front end can render it below the image. Selection mirrors the
+// XML path: newest item that actually carries a strip image wins.
+function jsonItemImage(item) {
+	const image = typeof item.image === 'string' ? item.image.trim() : '';
+	return image || firstImgSrc(item.content_html) || firstImgSrc(item.summary) || null;
+}
+
+function parseJsonFeed(doc, feedUrl) {
+	if (!doc || typeof doc !== 'object' || !Array.isArray(doc.items)) {
+		throw new Error('Unrecognized JSON feed format: expected a JSON Feed object with an items array.');
+	}
+
+	const entries = doc.items.map((raw, index) => {
+		const item = raw && typeof raw === 'object' ? raw : {};
+		const published = typeof item.date_published === 'string' ? item.date_published.trim() : '';
+		const modified = typeof item.date_modified === 'string' ? item.date_modified.trim() : '';
+		return {item, index, ms: Date.parse(published || modified), image: jsonItemImage(item)};
+	});
+	const ordered = entries.slice().sort((a, b) => {
+		const aMs = Number.isNaN(a.ms) ? -Infinity : a.ms;
+		const bMs = Number.isNaN(b.ms) ? -Infinity : b.ms;
+		return aMs === bMs ? a.index - b.index : bMs - aMs;
+	});
+	const selected = ordered.find(entry => entry.image) || ordered[0] || null;
+	if (!selected) {
+		throw new Error('Feed contains no comic items.');
+	}
+
+	const item = selected.item;
+	const published = typeof item.date_published === 'string' ? item.date_published.trim() : '';
+	const modified = typeof item.date_modified === 'string' ? item.date_modified.trim() : '';
+	const link = (typeof item.url === 'string' && item.url.trim()) || (typeof item.external_url === 'string' ? item.external_url.trim() : '');
+
+	return {
+		feedTitle: typeof doc.title === 'string' ? doc.title.trim() : '',
+		itemTitle: typeof item.title === 'string' ? item.title.trim() : '',
+		imageUrl: resolveUrl(selected.image, feedUrl),
+		link: resolveUrl(link, feedUrl),
+		date: normalizeDate(published || modified),
+		// The full content_html text (tags stripped), for feeds whose
+		// caption is printed underneath the strip. Null when there is none.
+		caption: htmlToText(item.content_html) || htmlToText(item.content_text) || null
+	};
+}
+
 /**
- * Parse a comic RSS/Atom feed.
+ * Parse a comic RSS/Atom/JSON feed.
  *
- * @param {string} xml     raw feed XML
+ * @param {string} xml     raw feed XML or JSON
  * @param {string} feedUrl URL the feed was fetched from (for relative links)
- * @returns {{feedTitle: string, itemTitle: string, imageUrl: string|null, link: string|null, date: string|null}}
+ * @returns {{feedTitle: string, itemTitle: string, imageUrl: string|null, link: string|null, date: string|null, caption: string|null}}
  */
 function parseFeed(xml, feedUrl) {
 	if (typeof xml !== 'string' || !xml.trim()) {
 		throw new Error('Feed returned no XML.');
+	}
+
+	// JSON Feed payloads arrive as JSON text, not XML.
+	const trimmed = xml.trim();
+	if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+		let doc;
+		try {
+			doc = JSON.parse(trimmed);
+		} catch (err) {
+			throw new Error(`Invalid JSON feed: ${err.message}`);
+		}
+		return parseJsonFeed(doc, feedUrl);
 	}
 
 	const validation = XMLValidator.validate(xml);
@@ -299,7 +399,8 @@ function parseFeed(xml, feedUrl) {
 		itemTitle: text(item.title),
 		imageUrl: resolveUrl(rawImage, feedUrl),
 		link: itemLink(item, feedUrl),
-		date: normalizeDate(itemDateRaw(item))
+		date: normalizeDate(itemDateRaw(item)),
+		caption: null
 	};
 }
 
@@ -307,5 +408,6 @@ module.exports = {
 	parseFeed,
 	// Exported for focused unit tests.
 	firstImgSrc,
-	resolveUrl
+	resolveUrl,
+	htmlToText
 };
